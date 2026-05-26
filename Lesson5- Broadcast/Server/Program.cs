@@ -1,72 +1,118 @@
-﻿using System.Net;
+﻿using System;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 
-UdpClient server = new UdpClient(5000);
-
-Console.WriteLine("Server started");
-
-Dictionary<string, IPEndPoint> clients = new();
-List<string> offlineMessages = new();
-
-while (true)
+class Program
 {
-    IPEndPoint clientEP = new IPEndPoint(IPAddress.Any, 0);
-    byte[] data = server.Receive(ref clientEP);
-    string msg = Encoding.UTF8.GetString(data);
+    static UdpClient client = new UdpClient();
+    static IPEndPoint server = new IPEndPoint(IPAddress.Parse("127.0.0.1"), 5000);
 
-    string[] p = msg.Split('|');
-
-    if (p[0] == "REGISTER")
+    static void Main()
     {
-        string nick = p[1];
+        Console.Write("Nick: ");
+        string nick = Console.ReadLine();
 
-        if (!clients.ContainsKey(nick))
-            clients[nick] = clientEP;
+        Console.Write("Color: ");
+        string color = Console.ReadLine();
 
-        byte[] ok = Encoding.UTF8.GetBytes("OK");
-        server.Send(ok, ok.Length, clientEP);
+        string reg = $"REGISTER|{nick}|{color}";
+        byte[] r = Encoding.UTF8.GetBytes(reg);
+        client.Send(r, r.Length, server);
 
-        foreach (var m in offlineMessages)
+        new Thread(() => ReceiveMessages()).Start();
+
+        while (true)
         {
-            if (m.StartsWith(nick + "|"))
+            Console.WriteLine("1 - global");
+            Console.WriteLine("2 - private");
+
+            string c = Console.ReadLine();
+
+            if (c == "1")
             {
+                Console.Write("text: ");
+                string t = Console.ReadLine();
+
+                string m = $"GLOBAL|{nick}|{t}";
                 byte[] d = Encoding.UTF8.GetBytes(m);
-                server.Send(d, d.Length, clientEP);
+                client.Send(d, d.Length, server);
+            }
+            else
+            {
+                Console.Write("to: ");
+                string to = Console.ReadLine();
+
+                Console.Write("text: ");
+                string t = Console.ReadLine();
+
+                string m = $"PRIVATE|{nick}|{to}|{t}";
+                byte[] d = Encoding.UTF8.GetBytes(m);
+                client.Send(d, d.Length, server);
             }
         }
     }
 
-    else if (p[0] == "GLOBAL")
+    static void ReceiveMessages()
     {
-        string nick = p[1];
-        string text = p[2];
-
-        string outMsg = $"[GLOBAL] {nick}: {text}";
-        byte[] d = Encoding.UTF8.GetBytes(outMsg);
-
-        foreach (var c in clients.Values)
-            server.Send(d, d.Length, c);
-    }
-
-    
-    else if (p[0] == "PRIVATE")
-    {
-        string from = p[1];
-        string to = p[2];
-        string text = p[3];
-
-        string outMsg = $"[PRIVATE] {from}: {text}";
-        byte[] d = Encoding.UTF8.GetBytes(outMsg);
-
-        if (clients.ContainsKey(to))
+        while (true)
         {
-            server.Send(d, d.Length, clients[to]);
-        }
-        else
-        {
-           
-            offlineMessages.Add(to + "|" + outMsg);
+            try
+            {
+                IPEndPoint ep = new IPEndPoint(IPAddress.Any, 0);
+
+                byte[] data = client.Receive(ref ep);
+                string msg = Encoding.UTF8.GetString(data);
+
+                string time = DateTime.Now.ToString("HH:mm:ss");
+
+                Console.Write("[");
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(time);
+                Console.ResetColor();
+                Console.Write("] ");
+
+                int first = msg.IndexOf(']');
+
+                if (first != -1)
+                {
+                    string rest = msg.Substring(first + 1).Trim();
+                    int colon = rest.IndexOf(':');
+
+                    if (colon != -1)
+                    {
+                        string nick = rest.Substring(0, colon);
+                        string text = rest.Substring(colon + 1);
+
+                        Console.ForegroundColor = ConsoleColor.Green;
+                        Console.Write(nick);
+                        Console.ResetColor();
+                        Console.Write(":");
+                        Console.WriteLine(text);
+                    }
+                    else
+                    {
+                        Console.WriteLine(msg);
+                    }
+                }
+                else
+                {
+                    Console.WriteLine(msg);
+                }
+            }
+            catch (SocketException)
+            {
+                continue;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error: {ex.Message}");
+            }
         }
     }
 }
